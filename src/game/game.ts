@@ -332,6 +332,8 @@ export class Game {
         this.held = this.templates[this.disc].clone();
         input.hand.discSocket.add(this.held);
         input.tracker.reset();
+        input.hold.take(input.aim.matrixWorld, input.side, this.settings.hold);
+        input.hand.setHold(input.hold.blend);
         audio.ui('grab', input.space.getWorldPosition(position));
         pulse(input, 0.4, 25);
       }
@@ -339,7 +341,12 @@ export class Game {
 
     let speed = 0;
     if (this.holder === input && this.held) {
-      const { discSocket } = input.hand;
+      const { discSocket } = input.hand, was = input.hold.forehand;
+      if (input.hold.update(input.aim.matrixWorld, input.side, input.tracker.speed, this.settings.hold, dt)) {
+        input.hand.setHold(input.hold.blend);
+        input.tracker.reset();
+        if (input.hold.forehand !== was) pulse(input, 0.35, 20);
+      }
       discSocket.updateWorldMatrix(true, false);
       // När spårningen tappas står kontrollen stilla i bilden; de proven skulle dra ned farten.
       if (input.gamepad && input.space.visible) input.tracker.add(time, discSocket.matrixWorld, measuredVelocity(input, discSocket.matrixWorld));
@@ -351,7 +358,7 @@ export class Game {
         pulse(input, Math.min(0.7, ((speed - 3.5) / 16) ** 1.3 + 0.04), 32);
       }
       if (!input.squeezing || !input.gamepad) {
-        const { assist, power } = this.settings, thrown = input.gamepad ? input.tracker.release(input.side, this.spec, assist, power) : null;
+        const { assist, power } = this.settings, thrown = input.gamepad ? input.tracker.release(input.side, this.spec, assist, power, input.hold.forehand) : null;
         this.dropHeld();
         if (thrown && this.phase === 'ready') {
           this.throwDisc(thrown);
@@ -675,6 +682,10 @@ export class Game {
           {
             kind: 'setting', label: 'Farthjälp', detail: '1× är din egen armfart',
             options: POWERS.map((p) => ({ text: boost(p), selected: settings.power === p, action: set(() => (settings.power = p)) })),
+          },
+          {
+            kind: 'setting', label: 'Grepp', detail: 'Auto: handflatan uppåt ger forehand',
+            options: (['auto', 'backhand', 'forehand'] as const).map((h) => ({ text: h[0]!.toUpperCase() + h.slice(1), selected: settings.hold === h, action: set(() => (settings.hold = h)) })),
           },
           {
             kind: 'setting', label: 'Vind', detail: 'Ny riktning på varje hål',

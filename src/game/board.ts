@@ -107,7 +107,7 @@ export class Board {
       text(c, 'SÅ HÄR KASTAR DU', x, 64, `700 48px ${TITLE_FONT}`, COLORS.text);
       const steps = [
         ['1', 'Håll in greppet', 'Då ligger discen i handen.'],
-        ['2', 'Ta fart', 'Backhand: sträck discen bakåt tvärs över bröstet. Forehand: ta handen bakåt på samma sida, handflatan uppåt.'],
+        ['2', 'Ta fart', 'Backhand: sträck discen bakåt tvärs över bröstet. Forehand: vänd handflatan uppåt, så byter discen grepp, och ta handen bakåt på samma sida.'],
         ['3', 'Svinga snabbt och släpp', 'Släpp greppet när handen går som fortast. Snabbare arm ger längre kast.'],
       ] as const;
       steps.forEach(([n, title, detail], i) => {

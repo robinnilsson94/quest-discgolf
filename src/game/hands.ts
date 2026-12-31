@@ -1,5 +1,6 @@
 import { BoxGeometry, Group, Mesh, MeshBasicMaterial, Quaternion, SphereGeometry, Vector3, type Matrix4, type Object3D, type Ray, type WebGLRenderer } from 'three';
 import { PlayerHand } from '../human';
+import { Hold } from './hold';
 import { SwingTracker } from './swing';
 
 export type Side = 'left' | 'right';
@@ -22,6 +23,7 @@ export interface HandInput {
   space: Group;
   hand: PlayerHand;
   tracker: SwingTracker;
+  hold: Hold;
   gamepad: Gamepad | null;
   squeezing: boolean;
   /** Sanna bara den bildruta då det händer. */
@@ -50,7 +52,7 @@ export class Hands {
 
   constructor(renderer: WebGLRenderer, rig: Object3D, left: PlayerHand, right: PlayerHand) {
     const create = (side: Side, hand: PlayerHand): HandInput => ({
-      side, hand, space: new Group(), tracker: new SwingTracker(), gamepad: null, squeezing: false,
+      side, hand, space: new Group(), tracker: new SwingTracker(), hold: new Hold(), gamepad: null, squeezing: false,
       pressed: false, released: false, lower: false, upper: false,
       upperHeld: false, upperReleased: false, trigger: false, stickX: 0, stickY: 0, pose: 0,
       aim: new Group(), beam: createBeam(),

@@ -114,8 +114,11 @@ export class SwingTracker {
     return this.points[a]!.distanceTo(this.points[b]!) / (this.times[b]! - this.times[a]!);
   }
 
-  /** Null om handen knappt rörde sig: då har spelaren bara lagt undan discen. `power` 1 = handens verkliga fart. */
-  release(side: Side, spec: DiscSpec, assist: Assist, power: number): Throw | null {
+  /**
+   * Null om handen knappt rörde sig: då har spelaren bara lagt undan discen. `power` 1 = handens verkliga fart.
+   * `held` är sant när discen låg i forehandgreppet; annars avgör handens vridning.
+   */
+  release(side: Side, spec: DiscSpec, assist: Assist, power: number, held = false): Throw | null {
     if (this.count < 4) return null;
     const last = this.count - 1;
     let first = Math.max(0, this.count - SIZE);
@@ -150,7 +153,7 @@ export class SwingTracker {
     const wrist = spinning.dot(up);
     const backhand = side === 'right' ? -1 : 1;
     // Handen vrids åt varsitt håll i backhand och forehand. Hela dragningen räknas, inte bara släppet.
-    const forehand = this.sweep(peak, first) * backhand < -0.3;
+    const forehand = held || this.sweep(peak, first) * backhand < -0.3;
     const snap = Math.min(2, (Math.abs(wrist) * ARM) / handSpeed);
     const radius = spec.diameter / 2;
     // Spinn per fart: backhand ligger runt hälften av farten i kanten, forehand runt en tredjedel.
@@ -162,7 +165,13 @@ export class SwingTracker {
     const hyzer = lean(up, along) * (direction < 0 ? -1 : 1);
     if (assist === 'på') {
       // Kontrollen känns inte som en disc, så det mesta av nosfelet rättas. Hyzern är spelarens egen.
-      spare.copy(up).addScaledVector(along, -0.7 * up.dot(along)).normalize();
+      spare.copy(up).addScaledVector(along, -0.7 * up.dot(along));
+      if (held) {
+        // Få kan vrida upp handflatan helt runt kontrollen, så en del av forehandens sidolutning rättas också.
+        spare2.set(-along.z, 0, along.x).normalize();
+        spare.addScaledVector(spare2, -0.4 * up.dot(spare2));
+      }
+      spare.normalize();
       state.orientation.premultiply(turn.setFromUnitVectors(up, spare));
       up.set(0, 1, 0).applyQuaternion(state.orientation);
     }

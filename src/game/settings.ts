@@ -1,4 +1,5 @@
 import { DISC_KINDS, type DiscKind } from '../physics';
+import type { HoldSetting } from './hold';
 import type { Assist } from './swing';
 
 export type WindLevel = 'av' | 'lätt' | 'frisk';
@@ -9,6 +10,8 @@ export interface Settings {
   /** Discens fart mot handens. 1 = verklig fart. */
   power: number;
   wind: WindLevel;
+  /** Hur discen ligger i handen. Auto följer handen: handflatan uppåt ger forehand. */
+  hold: HoldSetting;
   /** Discen man senast valde för utkast. */
   disc: DiscKind;
 }
@@ -25,7 +28,7 @@ export interface Records {
 export const POWERS = [1, 1.25, 1.5, 1.75, 2] as const;
 export const boost = (power: number): string => `${String(power).replace('.', ',')}×`;
 
-const DEFAULTS: Settings = { assist: 'på', power: 1, wind: 'av', disc: 'driver' };
+const DEFAULTS: Settings = { assist: 'på', power: 1, wind: 'av', hold: 'auto', disc: 'driver' };
 
 const parse = (text: string | null): Record<string, unknown> => {
   try {
@@ -44,6 +47,7 @@ export function parseSettings(text: string | null): Settings {
     assist: pick(raw.assist, ['av', 'på'], DEFAULTS.assist),
     power: pick<number>(raw.power, POWERS, DEFAULTS.power),
     wind: pick(raw.wind, ['av', 'lätt', 'frisk'], DEFAULTS.wind),
+    hold: pick(raw.hold, ['auto', 'backhand', 'forehand'], DEFAULTS.hold),
     disc: pick(raw.disc, DISC_KINDS, DEFAULTS.disc),
   };
 }
