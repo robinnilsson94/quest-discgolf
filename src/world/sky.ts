@@ -1,23 +1,11 @@
-import { BackSide, Mesh, RepeatWrapping, ShaderMaterial, SphereGeometry, type Texture, type WebGLRenderer, type WebGLRenderTarget } from 'three';
-import { bakeMap } from './offscreen';
+import { BackSide, Mesh, ShaderMaterial, SphereGeometry, type Texture } from 'three';
 import { COMMON, OUTPUT } from './common';
 import { uniforms } from './shading';
 
-/** Tunna slöjmoln, utdragna av vinden. En upprepande ruta. */
-export const bakeCirrus = (renderer: WebGLRenderer): WebGLRenderTarget => bakeMap(renderer, 1024, /* glsl */ `
-float h(vec2 p, float n) { p = mod(p, n); vec3 q = fract(vec3(p.xyx) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
-float v(vec2 p, float n) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f); return mix(mix(h(i, n), h(i + vec2(1, 0), n), f.x), mix(h(i + vec2(0, 1), n), h(i + vec2(1, 1), n), f.x), f.y); }
-float fb(vec2 p, float n) { float s = 0.0, a = 0.5; for (int i = 0; i < 6; i++) { s += a * v(p + float(i) * 3.7, n); p *= 2.0; n *= 2.0; a *= 0.52; } return s; }`, /* glsl */ `
-vec2 w = vec2(fb(uv * 4.0, 4.0), fb(uv * 4.0 + 9.0, 4.0)) - 0.5;
-float streak = fb(vec2(uv.x * 3.0, uv.y * 16.0) + w * vec2(1.0, 5.0), 1024.0);
-float seam = smoothstep(0.0, 0.12, uv.y) * smoothstep(1.0, 0.88, uv.y) * smoothstep(0.0, 0.12, uv.x) * smoothstep(1.0, 0.88, uv.x);
-float field = fb(uv * 3.0 + 5.0, 3.0);
-result = vec4(smoothstep(0.42, 0.85, streak * 0.75 + field * 0.42) * seam, 0.0, 0.0, 1.0);`, {}, { wrapS: RepeatWrapping, wrapT: RepeatWrapping });
-
-/** Klar luft. `probe` ger även skogsrand och mark för omgivningskartan. */
-export function createSky(cirrus: Texture, probe = false): Mesh {
+/** Himmel med sommarmoln från en HDRI (övre halvklotet). Ritas sist, bakom allt. `probe` ger även skogsrand och mark för omgivningskartan. */
+export function createSky(map: Texture, probe = false): Mesh {
   const material = new ShaderMaterial({
-    side: BackSide, depthWrite: false, uniforms: { ...uniforms, tCirrus: { value: cirrus } }, defines: probe ? { PROBE: '1' } : {},
+    side: BackSide, depthWrite: false, uniforms: { ...uniforms, map: { value: map } }, defines: probe ? { PROBE: '1' } : {},
     vertexShader: /* glsl */ `
 varying vec3 vDir;
 void main() {
@@ -27,21 +15,23 @@ void main() {
 }`,
     fragmentShader: /* glsl */ `
 ${COMMON}
-uniform sampler2D tCirrus;
+uniform sampler2D map;
 varying vec3 vDir;
 void main() {
   vec3 d = normalize(vDir);
-  float up = max(d.y, 0.0);
-  vec3 c = mix(vec3(0.50, 0.66, 0.90), vec3(0.13, 0.28, 0.64), 1.0 - exp(-up * 2.1));
-  c = mix(c, vec3(0.80, 0.86, 0.92), exp(-up * 9.0) * 0.4);
+  // Bildens sol ligger vid u = 0.5947; vrid så att den hamnar i spelets solriktning.
+  float az = atan(d.z, d.x) - atan(uSunDir.z, uSunDir.x);
+  vec2 uv = vec2(az / 6.2831853 + 0.5947, max(asin(clamp(d.y, -1.0, 1.0)) / 1.5707963, 0.004));
+  // Egna derivator, annars syns en skarv där atan slår om.
+  vec2 dx = dFdx(uv), dy = dFdy(uv);
+  dx.x -= floor(dx.x + 0.5);
+  dy.x -= floor(dy.x + 0.5);
+  vec3 c = textureGrad(map, uv, dx, dy).rgb;
+  // Bilden är exponerad för solen; lyft den till en klar sommarhimmel
+  c = pow(c, vec3(1.45)) * 2.9 + vec3(0.03, 0.06, 0.13);
   float s = max(dot(d, uSunDir), 0.0);
-  vec2 q = d.xz / (up + 0.22);
-  float cloud = texture2D(tCirrus, q * 0.17 + 0.5).r * smoothstep(0.03, 0.30, up);
-  c = mix(c, vec3(0.94, 0.95, 0.97) + 0.35 * s * s, cloud * 0.34);
-  c += vec3(1.0, 0.88, 0.68) * (0.16 * pow(s, 5.0) + 0.40 * pow(s, 60.0) + 1.2 * pow(s, 900.0));
-  c += vec3(24.0, 21.0, 17.0) * smoothstep(0.99993, 0.99997, dot(d, uSunDir));
-  // Bryter upp ränder i den släta himlen
-  c *= 1.0 + (hash12(gl_FragCoord.xy) - 0.5) * 0.008;
+  c *= mix(vec3(0.96, 1.0, 1.02), vec3(1.12, 1.0, 0.88), 0.35 + 0.55 * s * s);
+  c = mix(c, mix(uFog, uFogSun, s * s * s * 0.6) * 1.12, exp(-max(d.y, 0.0) * 9.0) * 0.75);
 #ifdef PROBE
   vec3 wood = mix(vec3(0.13, 0.19, 0.05), vec3(0.09, 0.14, 0.04), 0.5 + 0.5 * sin(atan(d.z, d.x) * 9.0)) * (0.5 + 0.7 * max(dot(normalize(vec3(d.x, 0.0, d.z)), -normalize(vec3(uSunDir.x, 0.0, uSunDir.z))), 0.0));
   c = mix(c, wood, smoothstep(0.26, 0.18, d.y + 0.03 * sin(atan(d.z, d.x) * 23.0)));

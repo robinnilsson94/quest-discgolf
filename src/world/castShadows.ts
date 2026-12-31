@@ -10,14 +10,15 @@ import type { BasketShape } from '../physics/basketShapes';
 export interface ShadowSetup {
   /** Riktning mot solen (enhetsvektor). */
   sun: readonly [number, number, number];
-  /** Halva sidan på landskapets skuggkarta, meter. */
-  half: number;
   /** Korgskuggans ruta på marken: längs solen (0..length) och tvärs. */
   basket: { back: number; length: number; half: number };
 }
 
+/** En ruta på planet y = 0. */
+export interface ShadowArea { x: number; z: number; half: number }
+
 /** Skuggkastare för en bana med fast sol: landskapets och korgens skuggor ritas en gång vid laddning. */
-export function shadowCaster({ sun: SUN, half: SHADOW_HALF, basket: BASKET_SHADOW }: ShadowSetup) {
+export function shadowCaster({ sun: SUN, basket: BASKET_SHADOW }: ShadowSetup) {
   const VERTEX = /* glsl */ `
 uniform vec4 uRect; // mitt x, mitt z, 1/halv bredd, 1/halvt djup
 uniform vec2 uAxis;
@@ -71,8 +72,8 @@ void main() {
     return target;
   }
 
-  function render(renderer: WebGLRenderer, scene: Scene, width: number, height: number): WebGLRenderTarget {
-    const target = new WebGLRenderTarget(width, height, { samples: 4, depthBuffer: false, generateMipmaps: true, minFilter: LinearMipmapLinearFilter, magFilter: LinearFilter });
+  function render(renderer: WebGLRenderer, scene: Scene, width: number, height: number, samples = 4): WebGLRenderTarget {
+    const target = new WebGLRenderTarget(width, height, { samples, depthBuffer: false, generateMipmaps: true, minFilter: LinearMipmapLinearFilter, magFilter: LinearFilter });
     const alpha = renderer.getClearAlpha();
     offscreen(renderer, () => {
       renderer.setRenderTarget(target);
@@ -85,9 +86,9 @@ void main() {
     return target;
   }
 
-  /** Trädens och husets skuggor, projicerade på planet y = 0. Ritas en gång vid laddning. */
-  function castScenery(renderer: WebGLRenderer, trees: Object3D, foliage: Texture, solids: BufferGeometry[], size: number): WebGLRenderTarget {
-    const scene = new Scene(), rect = new Vector4(0, 0, 1 / SHADOW_HALF, 1 / SHADOW_HALF);
+  /** Trädens och husets skuggor i en ruta, projicerade på planet y = 0. Ritas när ett hål börjar. */
+  function castScenery(renderer: WebGLRenderer, trees: Object3D, foliage: Texture, solids: BufferGeometry[], size: number, { x, z, half }: ShadowArea): WebGLRenderTarget {
+    const scene = new Scene(), rect = new Vector4(x, z, 1 / half, 1 / half);
     const add = (g: BufferGeometry, m: ShaderMaterial) => {
       const mesh = new Mesh(g, m);
       mesh.frustumCulled = false;
@@ -97,7 +98,7 @@ void main() {
       if (o instanceof Mesh) add(o.geometry as BufferGeometry, material(true, o.name.endsWith('leaf') ? foliage : null, rect, [1, 0], 2));
     });
     for (const g of solids) add(g, material(false, null, rect, [1, 0], 2));
-    return merge(renderer, render(renderer, scene, 4096, 4096), size, size, '1.6');
+    return merge(renderer, render(renderer, scene, size, size, size > 2048 ? 0 : 4), size, size, size > 2048 ? '1.6' : '0.8');
   }
 
   /** Korgens egen skugga med samma mått som fysiken. */
@@ -154,12 +155,14 @@ void main() {
   const l = Math.hypot(SUN[0], SUN[2]);
   /** GLSL: solens synlighet i en punkt. uLight = landskapets skuggor, uBasketShadow = korgens. */
   const SUN_VISIBILITY = /* glsl */ `
-uniform vec3 uBasketAt;
+uniform vec3 uBasketAt, uShade, uFarShade;
+uniform sampler2D uFarLight;
 float sunVisible(vec3 p) {
   vec2 q = p.xz - vec2(${(SUN[0] / SUN[1]).toFixed(5)}, ${(SUN[2] / SUN[1]).toFixed(5)}) * p.y;
-  vec2 uv = q / ${(2 * SHADOW_HALF).toFixed(1)} + 0.5;
-  float inside = step(max(abs(q.x), abs(q.y)), ${(SHADOW_HALF - 0.5).toFixed(1)});
-  float s = texture2D(uLight, uv).r * inside;
+  // Skarp karta runt hålet som spelas, en grövre för resten av banan
+  vec2 uv = (q - uShade.xy) * uShade.z + 0.5, far = (q - uFarShade.xy) * uFarShade.z + 0.5;
+  vec2 e = abs(uv - 0.5), g = abs(far - 0.5);
+  float s = max(e.x, e.y) < 0.497 ? texture2D(uLight, uv).r : max(g.x, g.y) < 0.497 ? texture2D(uFarLight, far).r : 0.0;
   vec2 ax = vec2(${(-SUN[0] / l).toFixed(5)}, ${(-SUN[2] / l).toFixed(5)});
   vec3 o = p - uBasketAt;
   q = o.xz - vec2(${(SUN[0] / SUN[1]).toFixed(5)}, ${(SUN[2] / SUN[1]).toFixed(5)}) * o.y;

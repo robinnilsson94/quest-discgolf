@@ -1,4 +1,4 @@
-import type { Hole } from '../world/holes';
+import type { Hole } from '../world/site';
 
 /** Så många kast får man på ett hål innan man tar upp discen. */
 export const MAX_THROWS = 8;
@@ -29,6 +29,10 @@ export class Round {
 
   get hole(): Hole {
     return this.holes[this.index]!;
+  }
+
+  par(index: number): number {
+    return this.holes[index]!.par;
   }
 
   get onTee(): boolean {

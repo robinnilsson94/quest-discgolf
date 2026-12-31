@@ -14,6 +14,11 @@ export class ViewCone {
   private lastDx = 0;
   private lastDz = 0;
 
+  /** Nästa update räknas som en ny vy. */
+  reset(): void {
+    this.lastX = 1e9;
+  }
+
   /** Sant om vyn ändrats så mycket att instanserna ska gallras om. */
   update(camera: Camera): boolean {
     const e = camera.matrixWorld.elements;

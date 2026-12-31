@@ -21,4 +21,6 @@ Källans egen sida står i tabellen.
 | world-light.webp, world-basket-shadow.webp | eget, bakat från scenen | eget |
 | skylt, bänk, blommor, grässtrån, terräng | eget, byggs i kod | eget |
 
+`leaves.webp` (de undre tre fjärdedelarna) och `conifers.glb` är gjorda av world-foliage.webp och world-trees.glb ovan med `tools/conifers.py`.
+
 Filerna är hämtade från https://github.com/robinnilsson94/quest-vr, där byggskripten i `tools/` finns.

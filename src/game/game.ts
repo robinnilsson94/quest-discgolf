@@ -5,7 +5,7 @@ import {
 import type { GameAudio } from '../audio';
 import type { BasketView, DiscView } from '../basket';
 import { DISC_KINDS, DISCS, DiscSimulation, type DiscKind } from '../physics';
-import { groundHeight, heading, HOLES, RANGE, TEE, type Hole, type World } from '../world';
+import { courseSpec, COURSES, heading, TEE, type CourseId, type Hole, type World, type Worlds } from '../world';
 import { Board, kmh } from './board';
 import { aimRay, measuredVelocity, pulse, showBeam, type HandInput, type Hands } from './hands';
 import { playableLie } from './lie';
@@ -29,7 +29,7 @@ export const DISC_INFO: Record<DiscKind, { name: string; detail: string; design:
   driver: { name: 'Driver', detail: 'Går längst, men kräver fart. Viker av åt vänster i slutet av en högerhänt backhand.', design: 'glod', swatch: ['#f0501a', '#a80f16', '#f2ddc0'] },
 };
 
-type Phase = 'ready' | 'flight' | 'result' | 'fadeOut' | 'fadeIn' | 'finished';
+type Phase = 'ready' | 'loading' | 'flight' | 'result' | 'fadeOut' | 'fadeIn' | 'finished';
 type MenuTab = 'play' | 'discs' | 'settings' | 'quit';
 
 export interface GameParts {
@@ -40,6 +40,8 @@ export interface GameParts {
   basket: BasketView;
   discs: DiscView;
   audio: GameAudio;
+  worlds: Worlds;
+  /** Banan man börjar på. */
   world: World;
   onQuit(): void;
 }
@@ -56,6 +58,8 @@ const ray = new Ray();
 
 export class Game {
   readonly settings = loadSettings();
+  /** Banan som visas. */
+  world: World;
   readonly simulation = new DiscSimulation(DISCS.driver);
   private readonly records = loadRecords();
   private readonly templates: Record<DiscKind, Object3D>;
@@ -73,7 +77,7 @@ export class Game {
   private readonly head = new Vector3(0, 1.65, 0);
   private readonly gaze = new Vector3(0, 0, -1);
 
-  private round: Round | null = new Round(HOLES);
+  private round: Round | null;
   private disc: DiscKind = this.settings.disc;
   private phase: Phase = 'ready';
   private afterFade: () => void = () => {};
@@ -96,7 +100,9 @@ export class Game {
   private boardDirty = true;
 
   constructor(private readonly parts: GameParts) {
-    const { rig, camera, discs, basket, world } = parts, { scene } = world;
+    const { rig, camera, discs, basket } = parts;
+    this.world = parts.world;
+    this.round = new Round(this.world.holes);
     this.templates = Object.fromEntries(DISC_KINDS.map((k) => [k, discs.createDesign(DISC_INFO[k].design)])) as Record<DiscKind, Object3D>;
     discs.setGlow(0.1);
     this.menu = new Menu(rig);
@@ -115,8 +121,7 @@ export class Game {
     this.shadow.visible = false;
     this.shadow.renderOrder = 4;
     basket.shadow.visible = false; // banan har en egen, bakad korgskugga
-    scene.add(rig, basket.group, this.board.mesh, this.trail.mesh, this.tag.mesh, this.flash.mesh, this.shadow);
-    this.simulation.setCourse(groundHeight, world.obstacles);
+    this.enter(this.world);
     this.simulation.onEvent((event) => {
       if (event.type === 'made' || event.type === 'missed') return this.decide(event.type === 'made');
       parts.audio.impact(event);
@@ -129,7 +134,7 @@ export class Game {
   // ---------------------------------------------------------------- läget
 
   private get hole(): Hole {
-    return this.round?.hole ?? RANGE;
+    return this.round?.hole ?? this.world.range!;
   }
 
   get training(): boolean {
@@ -167,20 +172,57 @@ export class Game {
     if (presenting && !wasShown('start')) this.headline = 'Ta en disc och kasta!';
   }
 
+  /** Flyttar spelaren, korgen och det andra lösa till en annan bana. */
+  private enter(world: World): void {
+    this.world = world;
+    const { rig, basket } = this.parts;
+    world.scene.add(rig, basket.group, this.board.mesh, this.trail.mesh, this.tag.mesh, this.flash.mesh, this.shadow);
+    this.simulation.setCourse(world.height, world.obstacles);
+  }
+
   /** Startar en runda, från valfritt hål, eller kastträningen. */
-  play(mode: 'round' | 'range', from = 0): void {
+  play(mode: 'round' | 'range', from = 0, course: CourseId = mode === 'range' ? 'par3' : this.training ? this.settings.course : this.world.id): void {
     this.closeMenu();
+    if (mode === 'round' && this.settings.course !== course) {
+      this.settings.course = course;
+      saveSettings(this.settings);
+    }
     this.go(() => {
-      this.round = mode === 'round' ? new Round(HOLES, from) : null;
-      this.history = [];
-      this.swing = null;
-      this.distance = null;
+      if (course === this.world.id) return this.begin(mode, from);
+      // Mörkt medan banan byggs. Då ligger spelet kvar i samma VR-läge.
+      this.phase = 'loading';
+      const order = this.flash.mesh.renderOrder;
+      this.removeFlying();
       this.clearLying();
-      this.headline = mode === 'round' ? (from ? `Från hål ${from + 1}` : 'Ny runda. Lycka till!') : 'Kasta så långt du kan';
-      this.setDisc(this.settings.disc);
-      this.setHole();
-      this.stand();
+      this.trail.hide();
+      this.say(`${courseSpec(course).name}\nLaddar banan …`, 60);
+      this.flash.mesh.renderOrder = 1001; // ovanpå det svarta
+      window.setTimeout(() => void this.parts.worlds.get(course).then((world) => {
+        this.enter(world);
+        this.begin(mode, from);
+      }, (error: unknown) => {
+        console.error(error);
+        this.headline = 'Banan kunde inte laddas';
+        this.stand();
+      }).finally(() => {
+        this.flashTime = 0.01;
+        this.flash.mesh.renderOrder = order;
+        this.phase = 'fadeIn';
+        this.timer = 0;
+      }), 120);
     });
+  }
+
+  private begin(mode: 'round' | 'range', from: number): void {
+    this.round = mode === 'round' ? new Round(this.world.holes, from) : null;
+    this.history = [];
+    this.swing = null;
+    this.distance = null;
+    this.clearLying();
+    this.headline = mode === 'round' ? (from ? `Från hål ${from + 1}` : 'Ny runda. Lycka till!') : 'Kasta så långt du kan';
+    this.setDisc(this.settings.disc);
+    this.setHole();
+    this.stand();
   }
 
   newRound(): void {
@@ -200,7 +242,7 @@ export class Game {
   /** Tar om senaste kastet. */
   redo(): void {
     const { round } = this;
-    if (this.holeDone || this.phase === 'finished' || this.phase === 'fadeOut') return;
+    if (this.holeDone || this.phase === 'finished' || this.phase === 'fadeOut' || this.phase === 'loading') return;
     if (!round) return this.clearLying();
     // Kasten kan tas om även medan discen flyger.
     if (!round.canRedo) return;
@@ -219,7 +261,7 @@ export class Game {
 
   /** Flyttar korgen, tavlans hål och vinden. */
   private setHole(): void {
-    const { basket: view, world } = this.parts, { basket } = this.hole, y = groundHeight(basket.x, basket.z);
+    const { world } = this, { basket: view } = this.parts, { basket } = this.hole, y = this.world.height(basket.x, basket.z);
     view.group.position.set(basket.x, y, basket.z);
     view.group.updateMatrixWorld();
     chainCenter.set(basket.x, y + 1.05, basket.z);
@@ -236,7 +278,7 @@ export class Game {
 
   /** Ställer spelaren där discen ligger, med korgen rakt fram i rummet. */
   private stand(): void {
-    const { rig, camera } = this.parts, spot = this.round?.lie ?? RANGE.tee, { basket } = this.hole;
+    const { rig, camera } = this.parts, spot = this.round?.lie ?? this.hole.tee, { basket } = this.hole;
     this.removeFlying();
     this.trail.hide();
     this.yaw = heading({ tee: spot, basket });
@@ -255,7 +297,7 @@ export class Game {
     const left = Math.hypot(spot.x - basket.x, spot.z - basket.z);
     if (left > 7) this.tag.show(`${Math.round(left)} m`);
     else this.tag.hide();
-    this.tag.mesh.position.set(basket.x, groundHeight(basket.x, basket.z) + 1.9 + left * 0.035, basket.z);
+    this.tag.mesh.position.set(basket.x, this.world.height(basket.x, basket.z) + 1.9 + left * 0.035, basket.z);
     this.tag.mesh.rotation.set(0, this.yaw, 0);
     this.tag.mesh.scale.setScalar(Math.max(0.8, left / 7));
     this.boardDirty = true;
@@ -264,7 +306,7 @@ export class Game {
   private feet(x: number, z: number): number {
     const { tee } = this.hole, dx = x - tee.x, dz = z - tee.z, a = heading(this.hole), c = Math.cos(a), s = Math.sin(a);
     const onPad = Math.abs(dx * c - dz * s) < TEE.width / 2 + 0.05 && Math.abs(dx * s + dz * c) < TEE.length / 2 + 0.05;
-    return groundHeight(x, z) + (onPad ? TEE.height : 0);
+    return this.world.height(x, z) + (onPad ? TEE.height : 0);
   }
 
   /** Tonar till svart, gör något och tonar tillbaka. */
@@ -278,7 +320,7 @@ export class Game {
   // ---------------------------------------------------------------- varje bildruta
 
   update(time: number, dt: number): void {
-    const { hands, audio, basket, camera, renderer, rig, world } = this.parts;
+    const { hands, audio, basket, camera, renderer, rig } = this.parts;
     const view = renderer.xr.isPresenting ? renderer.xr.getCamera() : camera;
     if (!renderer.xr.isPresenting) camera.updateWorldMatrix(true, false);
     view.matrixWorld.decompose(this.head, rotation, scale);
@@ -310,7 +352,7 @@ export class Game {
     // Discen viner i handen också, starkare ju snabbare armen går.
     if (this.held && swinging > 4) audio.discAir(swinging, 20, this.held.getWorldPosition(position));
     else audio.discAir(inAir ? state.velocity.length() : 0, inAir ? state.angularVelocity.length() : 0, inAir ? state.position : null);
-    world.update(time, this.simulation.wind, camera);
+    this.world.update(time, this.simulation.wind, camera);
   }
 
   /** Returnerar handens fart om den håller en disc. */
@@ -332,6 +374,7 @@ export class Game {
         this.held = this.templates[this.disc].clone();
         input.hand.discSocket.add(this.held);
         input.tracker.reset();
+        input.aim.updateWorldMatrix(true, false);
         input.hold.take(input.aim.matrixWorld, input.side, this.settings.hold);
         input.hand.setHold(input.hold.blend);
         audio.ui('grab', input.space.getWorldPosition(position));
@@ -342,6 +385,7 @@ export class Game {
     let speed = 0;
     if (this.holder === input && this.held) {
       const { discSocket } = input.hand, was = input.hold.forehand;
+      input.aim.updateWorldMatrix(true, false);
       if (input.hold.update(input.aim.matrixWorld, input.side, input.tracker.speed, this.settings.hold, dt)) {
         input.hand.setHold(input.hold.blend);
         input.tracker.reset();
@@ -373,7 +417,7 @@ export class Game {
   }
 
   throwDisc({ state, swing }: Throw): void {
-    const { scene } = this.parts.world;
+    const { scene } = this.world;
     this.removeFlying();
     this.simulation.setSpec(this.spec);
     this.simulation.release(state);
@@ -407,7 +451,7 @@ export class Game {
   /** Discen gick i korgen, eller stannade utanför. */
   private decide(made: boolean): void {
     if (this.phase !== 'flight') return;
-    const { round } = this, { audio, world, hands } = this.parts, { x, z } = this.simulation.state.position;
+    const { round, world } = this, { audio, hands } = this.parts, { x, z } = this.simulation.state.position;
     const length = Math.hypot(x - this.origin.x, z - this.origin.z);
     this.distance = length;
     this.phase = 'result';
@@ -434,7 +478,7 @@ export class Game {
       if (round.throws < round.hole.par) audio.ui('streak');
       return this.say(`${this.headline}\n${round.throws} kast. Totalt ${toPar(round.toPar)}`, 3);
     }
-    const lie = playableLie({ x, z }, round.hole, world.obstacles);
+    const lie = playableLie({ x, z }, round.hole, world.forest, world.obstacles);
     this.holeDone = round.land(lie);
     this.headline = this.holeDone ? `${MAX_THROWS} kast är max` : lie.moved ? 'Du får flytta ut discen' : `${Math.round(round.left)} m kvar`;
     this.say(`${length.toFixed(0)} m${record ? '\nNytt rekord!' : `\n${this.headline}`}`, 2.2);
@@ -486,12 +530,12 @@ export class Game {
     if (this.holeDone) {
       this.holeDone = false;
       if (round.finished) {
-        const best = round.official && this.counts && (!this.records.round || round.total < this.records.round);
+        const key = this.world.id === 'par3' ? 'round' : 'jarva', best = round.official && this.counts && (!this.records[key] || round.total < this.records[key]);
         if (best) {
-          this.records.round = round.total;
+          this.records[key] = round.total;
           saveRecords(this.records);
         }
-        this.headline = `${round.total} kast på nio hål${best ? '. Nytt rekord!' : ''}`;
+        this.headline = `${round.total} kast på ${round.scores.length} hål${best ? '. Nytt rekord!' : ''}`;
         this.parts.audio.ui('streak');
         round.lie = { ...round.hole.basket, z: round.hole.basket.z + 3 };
       } else {
@@ -535,14 +579,14 @@ export class Game {
 
   private follow(): void {
     if (!this.flying) return;
-    const { state } = this.simulation, [sx, sy, sz] = this.parts.world.sunDirection;
+    const { state } = this.simulation, [sx, sy, sz] = this.world.sunDirection;
     this.flying.position.copy(state.position);
     this.flying.quaternion.copy(state.orientation);
     // Skuggan läggs där solstrålen genom discen når marken.
-    const { x, y, z } = state.position, height = Math.max(0, y - groundHeight(x, z)), reach = height / sy;
+    const { x, y, z } = state.position, height = Math.max(0, y - this.world.height(x, z)), reach = height / sy;
     const px = x - sx * reach, pz = z - sz * reach, e = 0.3;
-    this.shadow.position.set(px, groundHeight(px, pz) + 0.015, pz);
-    spare.set(groundHeight(px - e, pz) - groundHeight(px + e, pz), 2 * e, groundHeight(px, pz - e) - groundHeight(px, pz + e)).normalize();
+    this.shadow.position.set(px, this.world.height(px, pz) + 0.015, pz);
+    spare.set(this.world.height(px - e, pz) - this.world.height(px + e, pz), 2 * e, this.world.height(px, pz - e) - this.world.height(px, pz + e)).normalize();
     this.shadow.quaternion.setFromUnitVectors(UP, spare);
     const spread = 0.27 + height * 0.05;
     this.shadow.scale.set(spread, 1, spread);
@@ -576,19 +620,19 @@ export class Game {
     const from = Math.abs(along) > Math.abs(across) ? (along > 0 ? 'medvind' : 'motvind') : across > 0 ? 'från vänster' : 'från höger';
     this.board.draw({
       round: this.round, throwNumber: (this.round?.throws ?? 0) + (this.phase === 'flight' || this.phase === 'result' ? 0 : 1), hole: this.hole, disc: DISC_INFO[this.disc].name, headline: this.headline, swing: this.swing, distance: this.distance,
-      records: this.records, wind: speed < 0.2 ? 'Vindstilla' : `Vind ${speed.toFixed(0)} m/s ${from}`, power: this.settings.power, history: this.history, fps: this.fps,
+      records: this.records, best: this.records[this.world.id === 'par3' ? 'round' : 'jarva'], wind: speed < 0.2 ? 'Vindstilla' : `Vind ${speed.toFixed(0)} m/s ${from}`, power: this.settings.power, history: this.history, fps: this.fps,
     });
   }
 
   private dim(dt: number): void {
-    if (this.phase === 'fadeOut' || this.phase === 'fadeIn') return;
+    if (this.phase === 'fadeOut' || this.phase === 'fadeIn' || this.phase === 'loading') return;
     const { material } = this.fade, goal = this.menu.isOpen ? MENU_DIM : 0;
     material.opacity += (goal - material.opacity) * Math.min(1, dt * 12);
     this.fade.visible = material.opacity > 0.01;
   }
 
   private toggleMenu(): void {
-    if (this.phase === 'fadeOut') return;
+    if (this.phase === 'fadeOut' || this.phase === 'loading') return;
     this.parts.audio.ui('grab');
     if (this.menu.isOpen) return this.closeMenu();
     this.menuTab = 'play';
@@ -619,7 +663,7 @@ export class Game {
 
   private fillMenu(): void {
     const names: Record<MenuTab, readonly [string, string]> = {
-      play: ['Spela', 'Välj hela banan, ett enskilt hål eller träna på att kasta långt'],
+      play: ['Spela', 'Välj bana, börja på valfritt hål eller träna på att kasta långt'],
       discs: ['Discar', 'Byt också med spaken i sidled'],
       settings: ['Inställningar', 'Farten på kastet är alltid din egen om du inte slår på farthjälp'],
       quit: ['Avsluta', 'Gå tillbaka till webbsidan'],
@@ -656,13 +700,16 @@ export class Game {
         return [
           {
             kind: 'card', options: [
-              { text: 'Spela banan', detail: `Nio hål, par 27, ${Math.round(HOLES.reduce((s, h) => s + h.length, 0))} meter`, selected: Boolean(this.round), action: () => this.play('round') },
-              { text: 'Kastträning', detail: 'Öppen äng med avståndsskyltar till 90 meter', selected: !this.round, action: () => this.play('range') },
+              ...COURSES.map(({ id, name, holes }) => ({
+                text: name, detail: `${holes.length} hål, par ${holes.reduce((s, h) => s + h.par, 0)}, ${Math.round(holes.reduce((s, h) => s + h.length, 0))} meter`,
+                selected: Boolean(this.round) && this.world.id === id, action: () => this.play('round', 0, id),
+              })),
+              { text: 'Kastträning', detail: 'Öppen äng med skyltar till 90 meter', selected: !this.round, action: () => this.play('range') },
             ],
           },
           {
-            kind: 'chip', label: 'Från hål', columns: 5,
-            options: HOLES.map(({ number, length }, i) => ({ text: `${number}: ${Math.round(length)} m`, selected: this.round?.index === i, action: () => this.play('round', i) })),
+            kind: 'chip', label: 'Från hål', columns: this.world.holes.length > 9 ? 6 : 5,
+            options: this.world.holes.map(({ number, length }, i) => ({ text: `${number}: ${Math.round(length)} m`, selected: this.round?.index === i, action: () => this.play('round', i) })),
           },
         ];
       case 'discs':

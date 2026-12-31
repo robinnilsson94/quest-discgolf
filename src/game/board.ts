@@ -1,4 +1,4 @@
-import type { Hole } from '../world/holes';
+import type { Hole } from '../world/site';
 import { box, COLORS, createPanel, FONT, TITLE_FONT, wrap } from './panel';
 import { text } from './menu';
 import type { Records } from './settings';
@@ -22,6 +22,8 @@ export interface BoardState {
   /** Senaste kastets längd i meter, null medan discen flyger. */
   distance: number | null;
   records: Records;
+  /** Bästa runda på den här banan, 0 = ingen än. */
+  best: number;
   wind: string;
   power: number;
   /** Träningskastens längder, senaste sist. */
@@ -201,24 +203,25 @@ export class Board {
     c.textAlign = 'left';
   }
 
-  private card(c: CanvasRenderingContext2D, { headline, records }: BoardState, round: Round): void {
+  private card(c: CanvasRenderingContext2D, { headline, best }: BoardState, round: Round): void {
     text(c, 'RUNDAN ÄR KLAR', 50, 70, `700 60px ${TITLE_FONT}`, COLORS.text);
     text(c, headline, 50, 128, `500 32px ${FONT}`, COLORS.soft, W - 100);
-    const x = 50, step = (W - 100) / (round.scores.length + 1);
+    // Nio hål per rad, som på ett scorekort
+    const rows = Math.ceil(round.scores.length / 9), step = (W - 100) / 10, h = rows > 1 ? 142 : 210, k = h / 210;
     round.scores.forEach((score, i) => {
-      const cx = x + step * (i + 0.5), d = score - 3;
-      box(c, cx - step / 2 + 5, 190, step - 10, 210, 18, COLORS.tile);
+      const cx = 50 + step * ((i % 9) + 0.5), y = 172 + Math.floor(i / 9) * (h + 10), d = score - round.par(i);
+      box(c, cx - step / 2 + 5, y, step - 10, h, 18, COLORS.tile);
       c.textAlign = 'center';
-      text(c, String(i + 1), cx, 232, `600 32px ${TITLE_FONT}`, COLORS.soft);
-      text(c, score ? String(score) : '–', cx, 322, `700 88px ${TITLE_FONT}`, !score ? COLORS.soft : d < 0 ? GOOD : d > 0 ? BAD : COLORS.text);
+      text(c, String(i + 1), cx, y + 42 * k, `600 ${rows > 1 ? 26 : 32}px ${TITLE_FONT}`, COLORS.soft);
+      text(c, score ? String(score) : '–', cx, y + 132 * k, `700 ${rows > 1 ? 70 : 88}px ${TITLE_FONT}`, !score ? COLORS.soft : d < 0 ? GOOD : d > 0 ? BAD : COLORS.text);
     });
-    const cx = x + step * (round.scores.length + 0.5);
-    box(c, cx - step / 2 + 5, 190, step - 10, 210, 18, COLORS.accent);
-    text(c, 'Totalt', cx, 232, `600 32px ${TITLE_FONT}`, COLORS.onAccent);
-    text(c, String(round.total), cx, 322, `700 80px ${TITLE_FONT}`, COLORS.onAccent);
+    const cx = 50 + step * 9.5, all = rows * h + (rows - 1) * 10;
+    box(c, cx - step / 2 + 5, 172, step - 10, all, 18, COLORS.accent);
+    text(c, 'Totalt', cx, 214, `600 32px ${TITLE_FONT}`, COLORS.onAccent);
+    text(c, String(round.total), cx, 172 + all / 2 + 20, `700 80px ${TITLE_FONT}`, COLORS.onAccent);
     c.textAlign = 'left';
-    text(c, toPar(round.toPar), 50, 510, `700 150px ${TITLE_FONT}`, COLORS.accent);
-    text(c, records.round ? `Bästa runda: ${records.round} kast` : round.official ? '' : 'Omkast eller hoppade hål: räknas inte som rekord', 50, 620, `500 32px ${FONT}`, COLORS.soft);
-    text(c, 'Tryck in greppet för en ny runda', 50, 690, `600 36px ${FONT}`, COLORS.text);
+    text(c, toPar(round.toPar), 50, 555, `700 140px ${TITLE_FONT}`, COLORS.accent);
+    text(c, best ? `Bästa runda: ${best} kast` : round.official ? '' : 'Omkast eller hoppade hål: räknas inte som rekord', 50, 645, `500 32px ${FONT}`, COLORS.soft);
+    text(c, 'Tryck in greppet för en ny runda', 50, 702, `600 36px ${FONT}`, COLORS.text);
   }
 }

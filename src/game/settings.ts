@@ -1,3 +1,4 @@
+import type { CourseId } from '../world';
 import { DISC_KINDS, type DiscKind } from '../physics';
 import type { HoldSetting } from './hold';
 import type { Assist } from './swing';
@@ -12,6 +13,8 @@ export interface Settings {
   wind: WindLevel;
   /** Hur discen ligger i handen. Auto följer handen: handflatan uppåt ger forehand. */
   hold: HoldSetting;
+  /** Banan man senast spelade. */
+  course: CourseId;
   /** Discen man senast valde för utkast. */
   disc: DiscKind;
 }
@@ -23,12 +26,14 @@ export interface Records {
   fastest: number;
   /** Bästa hela rundan i antal kast, 0 = ingen än. */
   round: number;
+  /** Samma för den stora banan. */
+  jarva: number;
 }
 
 export const POWERS = [1, 1.25, 1.5, 1.75, 2] as const;
 export const boost = (power: number): string => `${String(power).replace('.', ',')}×`;
 
-const DEFAULTS: Settings = { assist: 'på', power: 1, wind: 'av', hold: 'auto', disc: 'driver' };
+const DEFAULTS: Settings = { assist: 'på', power: 1, wind: 'av', hold: 'auto', course: 'par3', disc: 'driver' };
 
 const parse = (text: string | null): Record<string, unknown> => {
   try {
@@ -48,13 +53,14 @@ export function parseSettings(text: string | null): Settings {
     power: pick<number>(raw.power, POWERS, DEFAULTS.power),
     wind: pick(raw.wind, ['av', 'lätt', 'frisk'], DEFAULTS.wind),
     hold: pick(raw.hold, ['auto', 'backhand', 'forehand'], DEFAULTS.hold),
+    course: pick(raw.course, ['par3', 'jarva'], DEFAULTS.course),
     disc: pick(raw.disc, DISC_KINDS, DEFAULTS.disc),
   };
 }
 
 export function parseRecords(text: string | null): Records {
   const raw = parse(text), number = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : 0);
-  return { longest: number(raw.longest), fastest: number(raw.fastest), round: number(raw.round) };
+  return { longest: number(raw.longest), fastest: number(raw.fastest), round: number(raw.round), jarva: number(raw.jarva) };
 }
 
 export const loadSettings = (): Settings => parseSettings(read('val'));

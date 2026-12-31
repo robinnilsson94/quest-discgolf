@@ -21,7 +21,8 @@ Marken är ett höjdnät, detsamma som ritas. Träden har en stam som discen stu
 - Riktningen är handens riktning vid toppen, anpassad över flera prov eftersom armen går i en båge.
 - **Släpphjälp** (på från början) räknar från toppfarten om greppet släpps upp till 120 ms sent, och rättar 70 % av nosfelet. Den ändrar inte farten och siktar inte mot korgen. Avstängd gäller handen i släppögonblicket.
 - **Spinnet är uppskattat** ur farten och handledens vridning, eftersom fingrarnas snärt inte syns i kontrollen.
-- Forehand känns igen på att handen vrids åt andra hållet.
+- Med handflatan uppåt byter discen till ett forehandgrepp i handen, så att den ligger plant där också. Bytet sker bara när handen är nästan stilla, och kan låsas i inställningarna. Med släpphjälp rättas 40 % av sidolutningen i det greppet, eftersom få kan vrida handen helt runt en kontroll.
+- Hålls discen i backhandgreppet känns forehand igen på att handen vrids åt andra hållet.
 
 ## Inte provat
 

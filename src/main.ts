@@ -4,10 +4,11 @@ import { BasketView, DiscView } from './basket';
 import { Game } from './game/game';
 import { Hands } from './game/hands';
 import { setupMouse } from './game/mouse';
+import { loadSettings } from './game/settings';
 import { loadFonts } from './game/panel';
 import { PlayerHand } from './human';
 import { browserStorage, Sharpness } from './sharpness';
-import { createWorld, groundHeight, type WorldQuality } from './world';
+import { Worlds, type WorldQuality } from './world';
 import { setupSession } from './xrSession';
 
 const status = document.querySelector<HTMLParagraphElement>('#status')!;
@@ -37,12 +38,13 @@ async function start(): Promise<void> {
   rig.add(camera);
 
   await loadFonts(); // skyltarna ritas med spelets typsnitt
-  const [world, basket, discs, left, right] = await Promise.all([
-    createWorld(renderer, chooseQuality()), BasketView.load(), DiscView.load(), PlayerHand.load('left'), PlayerHand.load('right'),
+  const [worlds, basket, discs, left, right] = await Promise.all([
+    Worlds.load(renderer, chooseQuality()), BasketView.load(), DiscView.load(), PlayerHand.load('left'), PlayerHand.load('right'),
   ]);
+  const world = await worlds.get(loadSettings().course);
   const audio = new GameAudio(), hands = new Hands(renderer, rig, left, right);
   const game = new Game({
-    renderer, camera, rig, hands, basket, discs, audio, world,
+    renderer, camera, rig, hands, basket, discs, audio, worlds, world,
     onQuit: () => void renderer.xr.getSession()?.end().catch(showError),
   });
   const wake = (): void => {
@@ -66,8 +68,8 @@ async function start(): Promise<void> {
     if (!renderer.xr.isPresenting) resetCamera();
   });
   // Kompilera allt i förväg så att första kastet inte hackar.
-  await renderer.compileAsync(world.scene, camera);
-  if (import.meta.env.DEV) Object.assign(window, { game, renderer, camera, world: { ...world, gh: groundHeight }, rig });
+  await renderer.compileAsync(game.world.scene, camera);
+  if (import.meta.env.DEV) Object.assign(window, { game, renderer, camera, rig, worlds });
 
   let last = 0, frames = 0, since = 0;
   renderer.setAnimationLoop((milliseconds) => {
@@ -75,7 +77,7 @@ async function start(): Promise<void> {
     last = time;
     if (renderer.xr.isPresenting) sharpness.apply();
     game.update(time, dt);
-    renderer.render(world.scene, camera);
+    renderer.render(game.world.scene, camera);
     frames++;
     if (time - since < 1) return;
     const fps = Math.round(frames / (time - since));

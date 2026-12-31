@@ -6,7 +6,7 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import { box, paint, type Rgb } from './parts';
 import { offscreen } from './offscreen';
 import { COMMON, OUTPUT } from './common';
-import { HOUSE, groundHeight, random } from './layout';
+import { random, type Site } from './site';
 import { SUN, uniforms } from './shading';
 
 const NAVY: Rgb = [0.030, 0.036, 0.066], NAVY2: Rgb = [0.048, 0.056, 0.098], BLACK: Rgb = [0.014, 0.014, 0.016], WHITE: Rgb = [0.74, 0.74, 0.72], TIMBER: Rgb = [0.58, 0.295, 0.095], DECK: Rgb = [0.42, 0.215, 0.095];
@@ -15,7 +15,7 @@ const RATTAN: Rgb = [0.62, 0.40, 0.15], STEEL: Rgb = [0.55, 0.56, 0.58], CURTAIN
 const WOOD = 0, GLASS = 1, SMOOTH = 2;
 /** Altanens höjd över marken, och takets underkant längs huset. */
 const FLOOR = 0.42;
-const L = HOUSE.width, W = HOUSE.depth;
+const L = 15.2, W = 8;
 const roof = (x: number): number => 5.55 - 0.098 * x;
 
 type Open = readonly [number, number, number, number]; // u0, u1, y0, y1
@@ -92,7 +92,7 @@ const FLAGS: readonly (readonly [Rgb, Rgb, Rgb | null])[] = [
 ];
 
 /** Mörkblått klubbhus med altan, pergola och pulpettak, efter ett foto. Allt i ett nät med färg i hörnen. */
-function geometry(): BufferGeometry {
+function geometry(site: Site): BufferGeometry {
   const b = new Build(), front = (u: number, y: number, o: number): [number, number, number] => [u, y, o], forward = (u: number, y: number, o: number): [number, number, number] => [u, y, 0.85 + o];
   const left = (u: number, y: number, o: number): [number, number, number] => [-o, y, u], right = (u: number, y: number, o: number): [number, number, number] => [L + o, y, -u];
   const C = 5.9; // där den högra delen skjuter fram
@@ -185,12 +185,13 @@ function geometry(): BufferGeometry {
 
   const g = mergeGeometries(b.parts)!;
   for (const p of b.parts) p.dispose();
-  return g.rotateY(HOUSE.rotation).translate(HOUSE.x, groundHeight(HOUSE.x, HOUSE.z), HOUSE.z);
+  const { house } = site.spec;
+  return g.rotateY(house.rotation).translate(house.x, site.height(house.x, house.z), house.z);
 }
 
 /** Husets egna skuggor: avståndskarta från solen, ritad en gång vid laddning. */
-const HALF = 12.5, CENTER = new Vector3(-1.4, groundHeight(HOUSE.x, HOUSE.z) + 2.4, -58.4);
-function castSelf(renderer: WebGLRenderer, g: BufferGeometry, size: number): { target: WebGLRenderTarget; matrix: Float32Array } {
+const HALF = 12.5;
+function castSelf(renderer: WebGLRenderer, g: BufferGeometry, size: number, CENTER: Vector3): { target: WebGLRenderTarget; matrix: Float32Array } {
   const camera = new OrthographicCamera(-HALF, HALF, HALF, -HALF, 1, 61), dir = new Vector3(...SUN);
   camera.position.copy(CENTER).addScaledVector(dir, 30);
   camera.lookAt(CENTER);
@@ -214,8 +215,9 @@ function castSelf(renderer: WebGLRenderer, g: BufferGeometry, size: number): { t
   return { target, matrix: new Float32Array(camera.matrixWorldInverse.elements) };
 }
 
-export function createHouse(renderer: WebGLRenderer, wood: Texture, quality: 'high' | 'low'): { mesh: Mesh; shadow: WebGLRenderTarget } {
-  const g = geometry(), size = quality === 'high' ? 2048 : 1024, { target, matrix: m } = castSelf(renderer, g, size);
+export function createHouse(renderer: WebGLRenderer, site: Site, wood: Texture, quality: 'high' | 'low'): { mesh: Mesh; shadow: WebGLRenderTarget } {
+  const middle = site.fromHouse(7.7, -0.6), center = new Vector3(middle.x, site.height(middle.x, middle.z) + 2.4, middle.z);
+  const g = geometry(site), size = quality === 'high' ? 2048 : 1024, { target, matrix: m } = castSelf(renderer, g, size, center);
   const f = (v: number) => v.toFixed(6), row = (i: number) => `vec4(${f(m[i]!)}, ${f(m[i + 4]!)}, ${f(m[i + 8]!)}, ${f(m[i + 12]!)})`;
   const material = new ShaderMaterial({
     uniforms: { ...uniforms, map: { value: wood }, tDepth: { value: target.texture } },
